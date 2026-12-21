@@ -1,7 +1,7 @@
 // Runs queued jobs with the vendored deep-research engine (MIT, David Zhang) and saves reports to Supabase.
 import { createClient } from '@supabase/supabase-js';
 import { deepResearch, writeFinalReport } from '../engine/deep-research';
-import { setModel } from '../engine/ai/providers';
+import { defaultModelName, setModel } from '../engine/ai/providers';
 
 const sb = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY!);
 const lines: string[] = [];
@@ -19,7 +19,7 @@ async function runJob(job: any) {
   await sb.from('jobs').update({ status: 'running' }).eq('id', job.id);
   const timer = setInterval(() => flush(), 10_000);
   try {
-    const model = job.model || process.env.OPENAI_MODEL || 'o3-mini';
+    const model = job.model || defaultModelName;
     setModel(model);
     const { learnings, visitedUrls } = await deepResearch({ query: job.query, breadth: job.breadth, depth: job.depth });
     console.log('Writing final report...');
