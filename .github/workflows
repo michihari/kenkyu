@@ -17,6 +17,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           FIRECRAWL_KEY: ${{ secrets.FIRECRAWL_KEY }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           OPENAI_KEY: ${{ secrets.OPENAI_KEY }}
           OPENAI_ENDPOINT: ${{ vars.OPENAI_ENDPOINT }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
