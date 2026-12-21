@@ -32,20 +32,33 @@ article h1,article h2{border:0;padding:0;margin-top:1.6em}article pre,article ta
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <script>
-const SB_URL = "https://yqvepaivxtangyrxhmwd.supabase.co", SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlxdmVwYWl2eHRhbmd5cnhobXdkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4MTE0MzMsImV4cCI6MjExMzM4NzQzM30.ws1qsO0GIRCY_lUEaleYbJojslQIfgPapTvs2MpzTxs"; // anonキーは公開して構いません（RLSで保護）
+const SB_URL = "https://YOUR-PROJECT.supabase.co", SB_KEY = "YOUR-ANON-KEY"; // anonキーは公開して構いません（RLSで保護）
 const sb = supabase.createClient(SB_URL, SB_KEY);
 const $ = s => document.querySelector(s), app = $("#app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let timer;
-async function boot() { clearTimeout(timer); const { data: { session } } = await sb.auth.getSession(); session ? home() : login(); }
-sb.auth.onAuthStateChange(boot);
+const urlErr = new URLSearchParams(location.hash.slice(1)).get("error_description");
+let timer, last;
+function render(session) {
+  clearTimeout(timer);
+  const key = session ? session.user.id : "";
+  if (key === last) return; // トークン更新では再描画しない
+  last = key;
+  session ? home() : login();
+}
+sb.auth.onAuthStateChange((_e, session) => setTimeout(() => render(session), 0));
 
 function login() {
   app.innerHTML = `<h1>Research Desk</h1><p class="mute">登録済みのメールアドレスにログインリンクを送ります。</p>
-  <input id="em" type="email" placeholder="メールアドレス"><button id="go">ログインリンクを送る</button><p id="msg" class="mute"></p>`;
+  <input id="em" type="email" placeholder="メールアドレス"><button id="go">ログインリンクを送る</button><div id="msg" class="mute">${urlErr ? "ログインに失敗しました: " + esc(urlErr) : ""}</div>`;
   $("#go").onclick = async () => {
-    const { error } = await sb.auth.signInWithOtp({ email: $("#em").value, options: { shouldCreateUser: false, emailRedirectTo: location.href } });
-    $("#msg").textContent = error ? "送信できませんでした: " + error.message : "メールを確認してください。";
+    const email = $("#em").value.trim();
+    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
+    if (error) { $("#msg").textContent = "送信できませんでした: " + error.message; return; }
+    $("#msg").innerHTML = `メールを確認してください。リンクで入れない場合は、メールのコードを入力します。<input id="cd" inputmode="numeric" placeholder="確認コード"><button id="vf">コードでログイン</button>`;
+    $("#vf").onclick = async () => {
+      const { error } = await sb.auth.verifyOtp({ email, token: $("#cd").value.trim(), type: "email" });
+      if (error) $("#msg").append(" ログインできませんでした: " + error.message);
+    };
   };
 }
 
@@ -84,6 +97,5 @@ async function home() {
   });
   if (busy) timer = setTimeout(home, 20000);
 }
-boot();
 </script>
 </body></html>
