@@ -15,6 +15,7 @@ h1,h2{font-family:"Noto Serif JP",serif;line-height:1.35;margin:0 0 12px}
 h1{font-size:1.7rem}h2{font-size:1.2rem;margin-top:40px;padding-top:16px;border-top:1px solid var(--rule)}
 header,.two{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .two>label{flex:1}label{display:block;font-size:.88rem;color:var(--mute)}
+input[type=checkbox]{width:auto;margin:0 8px 0 0;padding:0}
 input,textarea{width:100%;padding:10px 12px;margin:0 0 10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);font:inherit;border-radius:3px}
 textarea{min-height:80px}
 button{padding:9px 16px;border:0;border-radius:3px;background:var(--acc);color:var(--acc-ink);font:inherit;font-weight:600;cursor:pointer}
@@ -60,10 +61,18 @@ function login() {
   $("#pw").onkeydown = e => { if (e.key === "Enter") go(); };
 }
 
+const sel = new Set();
+let uploading = false;
+const mkQuery = () => `${$("#th").value.trim()}\n\n${$("#ins").value.trim()}\n\nWrite all learnings and the final report in Japanese.`.trim();
+const ST = { uploaded: "未分析", done: "分析済み", failed: "失敗" };
+
 async function home() {
-  const [{ data: js }, { data: rs }] = await Promise.all([
+  const keep = Object.fromEntries(["th", "ins", "br", "dp", "md"].map(k => [k, $("#" + k)?.value]));
+  const [{ data: js }, { data: rs }, { data: dsr }] = await Promise.all([
     sb.from("jobs").select("*").order("created_at", { ascending: false }).limit(10),
-    sb.from("reports").select("id,title,model,created_at").order("created_at", { ascending: false })]);
+    sb.from("reports").select("id,title,model,created_at").order("created_at", { ascending: false }),
+    sb.from("documents").select("id,name,path,size,status,error").order("created_at", { ascending: false }).limit(1000)]);
+  const ds = dsr || [];
   const busy = (js || []).some(j => ["queued", "running"].includes(j.status));
   app.innerHTML = `<header><h1>Research Desk</h1><button id="out" class="ghost">ログアウト</button></header>
   <h2>調査を依頼</h2>
@@ -71,20 +80,44 @@ async function home() {
   <textarea id="ins" placeholder="知りたい観点、読者、比べたい対象など（任意）"></textarea>
   <div class="two"><label>広さ（検索の数 2〜10）<input id="br" type="number" min="1" max="10" value="4"></label>
   <label>深さ（掘り下げ回数 1〜5）<input id="dp" type="number" min="1" max="5" value="2"></label></div>
-  <input id="md" placeholder="モデル名（空欄なら既定。例: Hugging Face のモデルID）">
-  <button id="mk">調査を依頼</button>
+  <input id="md" placeholder="モデル名（空欄なら既定）">
+  <button id="mk">ウェブで調査を依頼</button> <button id="mkd" class="ghost">選択した文献を分析（${ds.filter(d => sel.has(d.id)).length}件）</button>
   <p class="mute">ワーカーが30分おきに依頼を拾い、数分から数時間かけて調べます。</p>
+  <h2>文献ライブラリ</h2>
+  <input id="fl" type="file" multiple accept=".pdf,.txt,.md,.docx">
+  <div id="upmsg" class="mute">PDF・Word(.docx)・テキスト・Markdown。1件50MBまで、100件ほどまとめて選べます。スキャン画像のPDFは読み取れません。</div>
+  ${ds.length ? `<label class="row"><input type="checkbox" id="all">すべて選択（${ds.length}件）</label>` : ""}
+  ${ds.map(d => `<label class="row"><input type="checkbox" class="dk" data-id="${d.id}" ${sel.has(d.id) ? "checked" : ""}>${esc(d.name)} <span class="mute">${ST[d.status] || esc(d.status)}${d.error ? "：" + esc(d.error) : ""}</span></label>`).join("") || `<p class="mute">まだ文献がありません。</p>`}
+  ${ds.length ? `<button id="rm" class="ghost" style="margin-top:12px">選択した文献を削除</button>` : ""}
   <h2>実行状況</h2>
-  ${(js || []).map(j => `<details class="row"><summary>${esc(j.title)} <span class="mute">${esc(j.status)}</span></summary><pre class="log">${esc(j.log) || "まだログはありません"}</pre></details>`).join("") || `<p class="mute">まだ依頼がありません。</p>`}
+  ${(js || []).map(j => `<details class="row"><summary>${esc(j.title)} <span class="mute">${j.mode === "documents" ? "文献分析" : "ウェブ"} / ${esc(j.status)}</span></summary><pre class="log">${esc(j.log) || "まだログはありません"}</pre></details>`).join("") || `<p class="mute">まだ依頼がありません。</p>`}
   <h2>報告書</h2>
   ${(rs || []).map(r => `<a class="row" href="#" data-r="${r.id}">${esc(r.title)} <span class="mute">${new Date(r.created_at).toLocaleString("ja-JP")} / ${esc(r.model)}</span></a>`).join("") || `<p class="mute">調査が終わると、ここに報告書が並びます。</p>`}
   <div id="rep"></div>`;
+  for (const [k, v] of Object.entries(keep)) if (v != null && $("#" + k)) $("#" + k).value = v;
   $("#out").onclick = () => sb.auth.signOut();
   $("#mk").onclick = async () => {
     const th = $("#th").value.trim(); if (!th) return;
-    const query = `${th}\n\n${$("#ins").value.trim()}\n\nWrite all learnings and the final report in Japanese.`.trim();
-    const { error } = await sb.from("jobs").insert({ title: th, query, breadth: +$("#br").value || 4, depth: +$("#dp").value || 2, model: $("#md").value.trim() || null });
+    const { error } = await sb.from("jobs").insert({ title: th, query: mkQuery(), breadth: +$("#br").value || 4, depth: +$("#dp").value || 2, model: $("#md").value.trim() || null });
     error ? alert(error.message) : home();
+  };
+  $("#mkd").onclick = async () => {
+    const th = $("#th").value.trim(), ids = ds.filter(d => sel.has(d.id)).map(d => d.id);
+    if (!th) return alert("テーマを入力してください");
+    if (!ids.length) return alert("分析する文献を選んでください");
+    const { error } = await sb.from("jobs").insert({ title: th, query: mkQuery(), mode: "documents", doc_ids: ids, model: $("#md").value.trim() || null });
+    error ? alert(error.message) : home();
+  };
+  $("#fl").onchange = e => upload(e.target.files);
+  const upd = () => $("#mkd").textContent = `選択した文献を分析（${ds.filter(d => sel.has(d.id)).length}件）`;
+  if ($("#all")) $("#all").onchange = e => { app.querySelectorAll(".dk").forEach(c => { c.checked = e.target.checked; e.target.checked ? sel.add(c.dataset.id) : sel.delete(c.dataset.id); }); upd(); };
+  app.querySelectorAll(".dk").forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.id) : sel.delete(c.dataset.id); upd(); });
+  if ($("#rm")) $("#rm").onclick = async () => {
+    const del = ds.filter(d => sel.has(d.id)); if (!del.length) return;
+    if (!confirm(`${del.length}件の文献を削除します。よろしいですか？`)) return;
+    await sb.storage.from("documents").remove(del.map(d => d.path));
+    await sb.from("documents").delete().in("id", del.map(d => d.id));
+    del.forEach(d => sel.delete(d.id)); home();
   };
   app.querySelectorAll("[data-r]").forEach(a => a.onclick = async e => {
     e.preventDefault();
@@ -93,7 +126,27 @@ async function home() {
     $("#dl").onclick = () => { const l = document.createElement("a"); l.href = URL.createObjectURL(new Blob([data.body_md], { type: "text/markdown" })); l.download = data.title + ".md"; l.click(); };
     $("#rep").scrollIntoView();
   });
-  if (busy) timer = setTimeout(home, 20000);
+  if (busy) timer = setTimeout(() => { if (!uploading) home(); }, 20000);
+}
+
+async function upload(files) {
+  const ok = /\.(pdf|txt|md|docx)$/i, queue = [...files].filter(f => ok.test(f.name) && f.size <= 50 * 1024 * 1024);
+  const skipped = files.length - queue.length, failed = [], total = queue.length;
+  if (!total) { $("#upmsg").textContent = "対応する形式（PDF・docx・txt・md、50MB以下）のファイルがありません。"; return; }
+  uploading = true;
+  const { data: { user } } = await sb.auth.getUser();
+  let done = 0;
+  const one = async f => {
+    const path = `${user.id}/${crypto.randomUUID()}.${f.name.split(".").pop().toLowerCase()}`;
+    const { error } = await sb.storage.from("documents").upload(path, f);
+    const e2 = error || (await sb.from("documents").insert({ name: f.name, path, size: f.size })).error;
+    if (e2) failed.push(`${f.name}: ${e2.message}`);
+    const el = $("#upmsg"); if (el) el.textContent = `アップロード中… ${++done}/${total}件`;
+  };
+  await Promise.all([0, 1, 2].map(async () => { while (queue.length) await one(queue.shift()); }));
+  uploading = false;
+  await home();
+  $("#upmsg").textContent = `${total - failed.length}件をアップロードしました。` + (skipped ? ` 対象外 ${skipped}件。` : "") + (failed.length ? ` 失敗: ${failed.join(" / ")}` : "");
 }
 </script>
 </body></html>
