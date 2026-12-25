@@ -15,9 +15,14 @@ console.log = (...a: unknown[]) => {
 
 async function runJob(job: any) {
   lines.length = 0;
-  const flush = (status?: string) =>
-    sb.from('jobs').update({ log: lines.slice(-150).join('\n'), ...(status ? { status, finished_at: new Date().toISOString() } : {}) }).eq('id', job.id);
-  await sb.from('jobs').update({ status: 'running' }).eq('id', job.id);
+  const flush = async (status?: string) => {
+    const { error } = await sb.from('jobs').update({ log: lines.slice(-150).join('\n'), ...(status ? { status, finished_at: new Date().toISOString() } : {}) }).eq('id', job.id);
+    if (error) origLog(`ログを保存できません: ${error.message}`);
+  };
+  console.log(`開始しました（${job.mode === 'documents' ? '文献分析' : 'ウェブ調査'}）`);
+  const started = await sb.from('jobs').update({ status: 'running' }).eq('id', job.id);
+  if (started.error) throw new Error(`依頼を更新できません: ${started.error.message}`);
+  await flush();
   const timer = setInterval(() => flush(), 10_000);
   try {
     const model = job.model || defaultModelName;
@@ -38,9 +43,17 @@ async function runJob(job: any) {
 }
 
 (async () => {
+  const all = await sb.from('jobs').select('status');
+  if (all.error) throw new Error(`Supabaseから依頼を読めません: ${all.error.message}`);
+  origLog('依頼の状態:', all.data.map(j => j.status).join(', ') || '依頼なし');
   while (true) {
-    const { data } = await sb.from('jobs').select('*').eq('status', 'queued').order('created_at').limit(1);
-    if (!data?.length) break;
+    const { data, error } = await sb.from('jobs').select('*').eq('status', 'queued').order('created_at').limit(1);
+    if (error) throw new Error(`Supabaseから依頼を読めません: ${error.message}`);
+    if (!data.length) break;
     await runJob(data[0]);
   }
-})();
+  origLog('ワーカーを終了します');
+})().catch(e => {
+  console.error(e.message ?? e);
+  process.exit(1);
+});
