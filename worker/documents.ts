@@ -29,6 +29,7 @@ async function extractLearnings(name: string, text: string): Promise<string[]> {
   for (const c of chunks) {
     const res = await generateObject({
       model: o3MiniModel,
+      maxRetries: 6, // 回数制限(429)は待って再試行
       abortSignal: AbortSignal.timeout(180_000),
       system: systemPrompt(),
       prompt: `次の文献「${name}」の本文から、主張・根拠・手法・結論・数値・固有名詞・日付を、情報密度が高く簡潔な知見として最大8件、日本語で抽出してください。本文にないことは書かないこと。\n\n<content>\n${c}\n</content>`,
@@ -39,12 +40,16 @@ async function extractLearnings(name: string, text: string): Promise<string[]> {
   return out.map(l => `[${name}] ${l}`);
 }
 
-export async function analyzeDocuments(sb: SupabaseClient, job: any) {
+// 知見はAIごとに別々に保存し、他のAIの抽出結果は使わない
+const cacheOf = (d: any): Record<string, string[]> =>
+  d.learnings && !Array.isArray(d.learnings) ? d.learnings : {};
+
+export async function analyzeDocuments(sb: SupabaseClient, job: any, model: string) {
   const { data: docs } = await sb.from('documents').select('*').in('id', job.doc_ids ?? []);
   if (!docs?.length) throw new Error('分析する文献がありません');
-  const todo = docs.filter(d => d.status !== 'done');
+  const todo = docs.filter(d => !cacheOf(d)[model]);
   console.log(`文献 ${docs.length}件（新規に分析: ${todo.length}件）`);
-  const limit = pLimit(3);
+  const limit = pLimit(model.startsWith('gemini') ? 3 : 1); // 回数制限の厳しいAIは1件ずつ
   let n = 0;
   await Promise.all(todo.map(d => limit(async () => {
     try {
@@ -52,7 +57,7 @@ export async function analyzeDocuments(sb: SupabaseClient, job: any) {
       if (error || !data) throw new Error(error?.message ?? 'ダウンロードに失敗しました');
       const text = (await readFileText(d.name, Buffer.from(await data.arrayBuffer()))).trim();
       if (text.length < 200) throw new Error('テキストを取得できません（スキャンPDFの可能性）');
-      d.learnings = await extractLearnings(d.name, text);
+      d.learnings = { ...cacheOf(d), [model]: await extractLearnings(d.name, text) };
       d.status = 'done';
       await sb.from('documents').update({ status: 'done', learnings: d.learnings, error: null }).eq('id', d.id);
     } catch (e: any) {
@@ -61,7 +66,7 @@ export async function analyzeDocuments(sb: SupabaseClient, job: any) {
     }
     console.log(`${++n}/${todo.length} ${d.name} → ${d.status}`);
   })));
-  const ok = docs.filter(d => d.status === 'done');
+  const ok = docs.filter(d => cacheOf(d)[model]);
   if (!ok.length) throw new Error('分析できた文献がありません');
-  return { learnings: ok.flatMap(d => d.learnings as string[]), visitedUrls: ok.map(d => d.name) };
+  return { learnings: ok.flatMap(d => cacheOf(d)[model]), visitedUrls: ok.map(d => d.name) };
 }
