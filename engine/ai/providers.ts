@@ -1,4 +1,6 @@
+import { createCohere } from '@ai-sdk/cohere';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createMistral } from '@ai-sdk/mistral';
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai';
 import { getEncoding } from 'js-tiktoken';
 
@@ -17,17 +19,30 @@ const openai = createOpenAI({
 // [Research Desk patch] Gemini is used when GEMINI_KEY is set
 const useGemini = !!process.env.GEMINI_KEY;
 const google = createGoogleGenerativeAI({ apiKey: process.env.GEMINI_KEY });
+const mistral = createMistral({ apiKey: process.env.MISTRAL_KEY });
+const isMistral = (name: string) =>
+  !name.includes('/') && /^(mistral|magistral|ministral|open-mistral)/.test(name);
+const cohere = createCohere({ apiKey: process.env.COHERE_KEY });
+const isCohere = (name: string) => !name.includes('/') && /^(command|c4ai)/.test(name);
 export const defaultModelName = useGemini
   ? process.env.GEMINI_MODEL || 'gemini-3.8-flash'
-  : process.env.OPENAI_MODEL || 'o3-mini';
+  : process.env.MISTRAL_KEY
+    ? 'mistral-medium-latest'
+    : process.env.COHERE_KEY
+      ? 'command-a-03-2025'
+      : process.env.OPENAI_MODEL || 'o3-mini';
 const customModel = defaultModelName;
 
 // Models
 
 const buildModel = (name: string) =>
-  useGemini
-    ? google(name, { structuredOutputs: true })
-    : openai(name, {
+  isCohere(name)
+    ? cohere(name)
+    : isMistral(name)
+    ? mistral(name)
+    : name.startsWith('gemini')
+      ? google(name, { structuredOutputs: true })
+      : openai(name, {
     reasoningEffort: name.startsWith('o') ? 'medium' : undefined,
     structuredOutputs: true,
   });
