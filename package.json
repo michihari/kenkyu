@@ -8,7 +8,9 @@
     "node": "22.x"
   },
   "dependencies": {
+    "@ai-sdk/cohere": "^1.2.10",
     "@ai-sdk/google": "^1.2.22",
+    "@ai-sdk/mistral": "^1.2.8",
     "@ai-sdk/openai": "^1.1.9",
     "@mendable/firecrawl-js": "^1.16.0",
     "@supabase/supabase-js": "^2.45.4",
