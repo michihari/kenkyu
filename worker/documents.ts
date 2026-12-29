@@ -8,8 +8,8 @@ import { o3MiniModel } from '../engine/ai/providers';
 import { RecursiveCharacterTextSplitter } from '../engine/ai/text-splitter';
 import { systemPrompt } from '../engine/prompt';
 
-const CHUNK_CHARS = 80_000; // 1チャンクの文字数
-const MAX_CHUNKS = 8; // 1文献あたりの上限（超えた分は読み飛ばす）
+const CHUNK_CHARS = 30_000; // 1チャンクの文字数
+const MAX_CHUNKS = 20; // 1文献あたりの上限（超えた分は読み飛ばす）
 
 export async function readFileText(name: string, buf: Buffer): Promise<string> {
   const ext = name.toLowerCase().split('.').pop();
@@ -26,11 +26,12 @@ async function extractLearnings(name: string, text: string): Promise<string[]> {
   const chunks = new RecursiveCharacterTextSplitter({ chunkSize: CHUNK_CHARS, chunkOverlap: 0 })
     .splitText(text).slice(0, MAX_CHUNKS);
   const out: string[] = [];
-  for (const c of chunks) {
+  for (const [i, c] of chunks.entries()) {
+    console.log(`  ${name}: ${i + 1}/${chunks.length} 区分を分析中（${c.length}文字）`);
     const res = await generateObject({
       model: o3MiniModel,
       maxRetries: 6, // 回数制限(429)は待って再試行
-      abortSignal: AbortSignal.timeout(180_000),
+      abortSignal: AbortSignal.timeout(600_000),
       system: systemPrompt(),
       prompt: `次の文献「${name}」の本文から、主張・根拠・手法・結論・数値・固有名詞・日付を、情報密度が高く簡潔な知見として最大8件、日本語で抽出してください。本文にないことは書かないこと。\n\n<content>\n${c}\n</content>`,
       schema: z.object({ learnings: z.array(z.string()).describe('max 8 learnings') }),
@@ -49,7 +50,7 @@ export async function analyzeDocuments(sb: SupabaseClient, job: any, model: stri
   if (!docs?.length) throw new Error('分析する文献がありません');
   const todo = docs.filter(d => !cacheOf(d)[model]);
   console.log(`文献 ${docs.length}件（新規に分析: ${todo.length}件）`);
-  const limit = pLimit(model.startsWith('gemini') ? 3 : 1); // 回数制限の厳しいAIは1件ずつ
+  const limit = pLimit(1); // 無料枠の回数制限に当たらないよう、1件ずつ処理する
   let n = 0;
   await Promise.all(todo.map(d => limit(async () => {
     try {
@@ -62,7 +63,9 @@ export async function analyzeDocuments(sb: SupabaseClient, job: any, model: stri
       await sb.from('documents').update({ status: 'done', learnings: d.learnings, error: null }).eq('id', d.id);
     } catch (e: any) {
       d.status = 'failed';
-      await sb.from('documents').update({ status: 'failed', error: String(e?.message ?? e).slice(0, 300) }).eq('id', d.id);
+      const reason = [e?.name, e?.message ?? String(e), e?.lastError?.statusCode, e?.lastError?.message].filter(Boolean).join(' / ');
+      console.log(`  ${d.name} の失敗理由: ${reason.slice(0, 250)}`);
+      await sb.from('documents').update({ status: 'failed', error: reason.slice(0, 300) }).eq('id', d.id);
     }
     console.log(`${++n}/${todo.length} ${d.name} → ${d.status}`);
   })));
